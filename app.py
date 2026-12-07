@@ -1,30 +1,35 @@
 """
-Minimalist Routine Diagnostic Engine (student prototype)
-KPI Detective | MBA561B Digital and Social Media Analytics | CIA 1
+Minimalist Routine Diagnostic Engine & 5-Unit DSMA Analytics Solution
+Digital Analytics Product Development Project | MBA561B | CIA 4
 
-A Streamlit prototype that converts high-intent PDP hesitators into a safe,
-personalised 3-step regimen while logging GA4-style micro-conversion events.
-Styled after the structure of beminimalist.co (announcement bar, header with
-cart, product cards with badge / concern line / price / size / add to cart,
-brand-pillar strip). It is an academic simulation, not an official Minimalist
-tool, and uses no logos or images.
+A Streamlit product integrating a consumer-facing D2C Routine Diagnostic
+storefront with real GA4/UTM web attribution, actual Instagram campaign
+insights, simulated FY 2025-26 e-commerce & social BI, and DPDP Act compliance.
 
-Run:  pip install streamlit
+Run:  pip install streamlit pandas openpyxl plotly
       streamlit run app.py
-
-Prices tagged "Site price" were read from the beminimalist.co homepage
-(smallest size shown). "Indicative" prices are estimates: verify on the site.
 """
 
+import base64
 from datetime import datetime
+import os
+import re
 
+import pandas as pd
+import plotly.express as px
 import streamlit as st
+import streamlit.components.v1 as components
+
+# ----------------------------------------------------------------------------
+# GA4 CONFIGURATION (Replace with your actual GA4 Measurement ID)
+# ----------------------------------------------------------------------------
+GA4_MEASUREMENT_ID = "G-XXXXXXXXXX"
 
 # ----------------------------------------------------------------------------
 # PAGE CONFIG + STYLING
 # ----------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Routine Diagnostic | Minimalist (student prototype)",
+    page_title="Routine Diagnostic & Analytics | Minimalist (student prototype)",
     page_icon="◼",
     layout="wide",
 )
@@ -54,12 +59,6 @@ st.markdown(
     }
     .wordmark { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.03em; }
     .wordmark small { font-size: 0.7rem; font-weight: 500; color: #777777; letter-spacing: 0.02em; margin-left: 0.5rem; }
-    .cart-pill {
-        border: 1px solid #111111; border-radius: 999px; padding: 0.35rem 0.9rem;
-        font-size: 0.9rem; font-weight: 600;
-    }
-    .nav { display: flex; gap: 1.6rem; font-size: 0.88rem; color: #333333; padding: 0.55rem 0 0.9rem 0; border-bottom: 1px solid #F0F0F0; margin-bottom: 1.4rem; }
-    .nav span.active { font-weight: 700; border-bottom: 2px solid #111111; padding-bottom: 2px; }
 
     /* hero */
     .hero { background: #F4F4F2; border-radius: 12px; padding: 1.6rem 1.8rem; margin-bottom: 1.4rem; }
@@ -99,9 +98,6 @@ st.markdown(
     }
     div.stButton > button:hover { background-color: #FFFFFF; color: #111111; border: 1px solid #111111; }
 
-    /* inputs */
-    div[data-baseweb="select"] > div { border-radius: 8px; }
-
     /* sidebar */
     [data-testid="stSidebar"] { background-color: #F7F7F5; border-right: 1px solid #E6E6E6; }
     [data-testid="stSidebar"] * { color: #111111; }
@@ -119,12 +115,12 @@ st.markdown(
     .exec { border: 1px solid #111111; border-radius: 12px; padding: 1.1rem 1.3rem; }
     .disclaimer { color: #888888; font-size: 0.78rem; margin-top: 0.8rem; text-align: center; }
 
-
     /* product image tile */
     .pimg { background: #F4F4F2; border-radius: 10px; height: 190px; display: flex; align-items: center; justify-content: center; margin-bottom: 0.7rem; overflow: hidden; }
     .pimg img { max-height: 176px; max-width: 90%; object-fit: contain; }
     .pimg svg { height: 172px; width: auto; }
-        /* ---- force light widgets even if the viewer's Streamlit is in dark mode ---- */
+
+    /* force light widgets even if the viewer's Streamlit is in dark mode */
     [data-testid="stWidgetLabel"] *, [data-testid="stWidgetLabel"] p { color: #111111 !important; }
     label[data-baseweb="checkbox"] p, [data-testid="stCheckbox"] p, [data-testid="stToggle"] p { color: #111111 !important; }
     [data-testid="stMetricLabel"] *, [data-testid="stMetricValue"], [data-testid="stMetricValue"] * { color: #111111 !important; }
@@ -138,6 +134,7 @@ st.markdown(
     div[data-baseweb="input"] > div { background: #FFFFFF !important; border: 1px solid #CFCFCF !important; border-radius: 8px; }
     div[data-baseweb="input"] input { color: #111111 !important; }
     [data-testid="stRadio"] label p { color: #111111 !important; }
+    button[data-baseweb="tab"] p { color: #111111 !important; font-weight: 600 !important; }
 
     /* buttons: label colour must beat the generic sidebar text rule */
     div.stButton > button, div.stButton > button p { color: #FFFFFF !important; }
@@ -156,10 +153,40 @@ st.markdown(
         border: 1px solid #111111 !important; border-radius: 999px !important; padding: 0.35rem 0.9rem !important;
         justify-content: center !important; font-weight: 600 !important; float: right;
     }
-        </style>
+    </style>
     """,
     unsafe_allow_html=True,
 )
+
+# ----------------------------------------------------------------------------
+# REAL GA4 INJECTION & UTM ATTRIBUTION CAPTURE
+# ----------------------------------------------------------------------------
+qp = st.query_params
+UTM_SOURCE = qp.get("utm_source", "direct")
+UTM_MEDIUM = qp.get("utm_medium", "none")
+UTM_CAMPAIGN = qp.get("utm_campaign", "organic")
+
+
+def send_ga4_event(event_name, params=None):
+    """Fire real GA4 gtag.js event into browser DOM."""
+    if not GA4_MEASUREMENT_ID or GA4_MEASUREMENT_ID == "G-XXXXXXXXXX":
+        return
+    payload = dict(params or {}, utm_source=UTM_SOURCE, utm_medium=UTM_MEDIUM, utm_campaign=UTM_CAMPAIGN)
+    js_params = str(payload).replace("'", '"')
+    components.html(
+        f"""
+        <script async src="https://www.googletagmanager.com/gtag/js?id={GA4_MEASUREMENT_ID}"></script>
+        <script>
+          window.dataLayer = window.dataLayer || [];
+          function gtag(){{dataLayer.push(arguments);}}
+          gtag('js', new Date());
+          gtag('config', '{GA4_MEASUREMENT_ID}');
+          gtag('event', '{event_name}', {js_params});
+        </script>
+        """,
+        height=0,
+    )
+
 
 # ----------------------------------------------------------------------------
 # CATALOGUE (INR). tag: "site" = price seen on beminimalist.co homepage
@@ -313,17 +340,25 @@ FAQ = {
 # ----------------------------------------------------------------------------
 if "events" not in st.session_state:
     st.session_state.events = []
+    send_ga4_event("page_view", {"page_title": "Routine Diagnostic"})
 if "regimen" not in st.session_state:
     st.session_state.regimen = None
 if "cart_added" not in st.session_state:
     st.session_state.cart_added = False
+if "ig_actual" not in st.session_state:
+    st.session_state.ig_actual = {
+        "posts": 5, "reach": 0, "profile_visits": 0, "link_taps": 0,
+        "likes": 0, "comments": 0, "saves": 0, "shares": 0,
+    }
 
 
 def log_event(name, **params):
-    """Append a GA4-style custom event to the session log."""
+    """Append a GA4-style custom event to the session log and fire gtag."""
+    full_params = dict(params, utm_source=UTM_SOURCE, utm_medium=UTM_MEDIUM, utm_campaign=UTM_CAMPAIGN)
     st.session_state.events.append(
-        {"event_name": name, "timestamp": datetime.now().strftime("%H:%M:%S"), "params": params}
+        {"event_name": name, "timestamp": datetime.now().strftime("%H:%M:%S"), "params": full_params}
     )
+    send_ga4_event(name, full_params)
 
 
 def count_events(name):
@@ -334,7 +369,6 @@ def count_events(name):
 # RECOMMENDATION ENGINE
 # ----------------------------------------------------------------------------
 def pick_tier(skin_type, experience):
-    """Safety-first tier: sensitive skin and beginners always start gentle."""
     if skin_type == "Sensitive" or experience == "Beginner (never used actives)":
         return "gentle"
     if experience == "Intermediate (used 1 to 2 actives)":
@@ -343,8 +377,6 @@ def pick_tier(skin_type, experience):
 
 
 def pick_cleanser(skin_type, tier, treat):
-    """Use the exfoliating cleanser only for oily/combination skin that is not
-    already getting a strong active, to avoid stacking exfoliants."""
     if skin_type in ("Oily", "Combination") and tier != "gentle" and not treat["strong"]:
         return ACTIVE_CLEANSER
     return GENTLE_CLEANSER
@@ -400,9 +432,9 @@ def on_faq_toggle(question):
 
 
 # ----------------------------------------------------------------------------
-# FLAT CATALOGUE, CART AND PAGE NAVIGATION (state + pure helpers)
+# FLAT CATALOGUE, CART AND PAGE NAVIGATION
 # ----------------------------------------------------------------------------
-PAGES = ["Shop", "Best Sellers", "Skin & Body Care", "Routine Diagnostic", "Track Order"]
+PAGES = ["Shop", "Best Sellers", "Skin & Body Care", "Routine Diagnostic", "Track Order", "Analytics BI"]
 
 
 def _build_catalogue():
@@ -426,7 +458,6 @@ def _build_catalogue():
 
 CATALOGUE = _build_catalogue()
 
-# Simulated orders for the Track Order page (demo data, not real orders).
 ORDER_STEPS = ["Order placed", "Packed", "Shipped", "Out for delivery", "Delivered"]
 RTO_STEPS = ["Order placed", "Packed", "Shipped", "Delivery attempt failed", "Return to origin initiated"]
 ORDERS = {
@@ -455,7 +486,6 @@ def cart_totals():
 
 
 def go(page):
-    """Navigate to a page and log a GA4-style page_view."""
     st.session_state.page = page
     log_event("page_view", page_title=page)
 
@@ -481,23 +511,17 @@ def price_label(p):
 
 
 # ----------------------------------------------------------------------------
-# MAIN LAYOUT
+# PRODUCT IMAGES / MONOCHROME SVGs
 # ----------------------------------------------------------------------------
-import base64
-import os
-import re
-
 IMG_DIR = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "app.py"))), "images")
 _IMG_CACHE = {}
 
 
 def slug(name):
-    """File name stem for a product photo, e.g. 'niacinamide-10-face-serum'."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
 def image_data_uri(name):
-    """Return a data URI for images/<slug>.(png|jpg|jpeg|webp) if the file exists, else None."""
     if name in _IMG_CACHE:
         return _IMG_CACHE[name]
     for ext, mime in (("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp")):
@@ -511,7 +535,6 @@ def image_data_uri(name):
 
 
 def placeholder_svg(p):
-    """Monochrome bottle / tube / jar drawing with the strength on the label."""
     m = re.search(r"\d+(?:\.\d+)?%", p["name"])
     label = m.group(0) if m else ("SPF 50" if "SPF" in p["name"] else "")
     stroke = 'fill="#FFFFFF" stroke="#111111" stroke-width="2"'
@@ -559,7 +582,6 @@ def product_card(label, p, extra_html=""):
 
 
 def product_grid(products, ctx):
-    """Browse grid: 3 cards per row, each with a working Add to cart button."""
     if not products:
         st.info("No products match this filter.")
         return
@@ -735,6 +757,194 @@ def page_cart():
     st.button("Clear cart", key="btn_clear_cart", on_click=on_clear_cart)
 
 
+# ----------------------------------------------------------------------------
+# 5-UNIT DSMA ANALYTICS & BI DASHBOARD PAGE (CIA 4)
+# ----------------------------------------------------------------------------
+@st.cache_data
+def load_excel_datasets():
+    base_dir = os.path.dirname(os.path.abspath(globals().get("__file__", "app.py")))
+    excel_path = os.path.join(base_dir, "minimalist_combined datasets.xlsx")
+    if os.path.exists(excel_path):
+        s_df = pd.read_excel(excel_path, sheet_name="Sales_Clean")
+        sm_df = pd.read_excel(excel_path, sheet_name="Social_Media_Clean")
+        return s_df, sm_df, True
+    return pd.DataFrame(), pd.DataFrame(), False
+
+
+def page_analytics_bi():
+    page_banner(
+        "5-Unit Digital & Social Media Analytics Dashboard",
+        f"Active UTM Attribution: source={UTM_SOURCE} · medium={UTM_MEDIUM} · campaign={UTM_CAMPAIGN} | Integrating Live Web Telemetry, Actual Instagram Insights & Simulated FY 25-26 Data",
+    )
+
+    sales_df, social_df, has_excel = load_excel_datasets()
+
+    t1, t2, t3, t4 = st.tabs([
+        "1. Web & UTM Attribution (Unit II & III)",
+        "2. Sales & Feature BI (Unit I & II)",
+        "3. Actual IG + Social & NLP (Unit I & III)",
+        "4. Ethics, DPDP & Strategy (Unit IV & V)",
+    ])
+
+    # --- TAB 1: LIVE WEB & UTM TELEMETRY ---
+    with t1:
+        st.markdown('<div class="section-title">Live Web Funnel & UTM Acquisition</div>', unsafe_allow_html=True)
+        n_quiz = count_events("routine_quiz_complete")
+        n_faq = count_events("ingredient_faq_expand")
+        n_cart = count_events("routine_add_to_cart") + count_events("add_to_cart")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Session Events", len(st.session_state.events))
+        m2.metric("Quiz Completions", n_quiz)
+        m3.metric("FAQ Expansions", n_faq)
+        m4.metric("Cart Additions", n_cart)
+
+        if st.session_state.events:
+            ev_rows = []
+            for e in st.session_state.events:
+                row = {"event_name": e["event_name"], "timestamp": e["timestamp"]}
+                row.update(e["params"])
+                ev_rows.append(row)
+            ev_df = pd.DataFrame(ev_rows)
+            st.dataframe(ev_df, use_container_width=True)
+            st.download_button(
+                "Download Live Session Telemetry (.csv)",
+                ev_df.to_csv(index=False),
+                file_name="actual_ga4_utm_events.csv",
+                mime="text/csv",
+                key="dl_live_csv",
+            )
+        else:
+            st.info("Interact with the Routine Diagnostic or Shop tabs to generate live GA4/UTM events.")
+
+    # --- TAB 2: SIMULATED SALES & FEATURE IMPACT ---
+    with t2:
+        st.markdown('<div class="section-title">FY 2025–26 Sales & Diagnostic Feature Impact (2,886 Orders)</div>', unsafe_allow_html=True)
+        if has_excel:
+            sales_df["is_returned"] = (sales_df["order_status"] == "Returned").astype(int)
+            sales_df["feature_clean"] = sales_df["feature_used"].fillna("None (Standard Browse)")
+
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Total Orders", f"{sales_df['order_id'].nunique():,}")
+            k2.metric("Net Sales", f"₹{sales_df['net_sales'].sum():,.0f}")
+            k3.metric("Overall AOV", f"₹{sales_df['net_sales'].mean():,.2f}")
+            k4.metric("Return Rate", f"{sales_df['is_returned'].mean() * 100:.2f}%")
+
+            feat_grp = sales_df.groupby("feature_clean").agg(
+                Orders=("order_id", "count"),
+                AOV=("net_sales", "mean"),
+                Return_Rate=("is_returned", lambda x: round(x.mean() * 100, 2)),
+            ).reset_index()
+
+            c1, c2 = st.columns(2)
+            with c1:
+                fig_aov = px.bar(feat_grp, x="feature_clean", y="AOV", title="Average Order Value (₹) by Feature Used", color_discrete_sequence=["#111111"])
+                fig_aov.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", font_color="#111111")
+                st.plotly_chart(fig_aov, use_container_width=True)
+            with c2:
+                fig_ret = px.bar(feat_grp, x="feature_clean", y="Return_Rate", title="Return Rate (%) by Feature Used", color_discrete_sequence=["#555555"])
+                fig_ret.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", font_color="#111111")
+                st.plotly_chart(fig_ret, use_container_width=True)
+
+            st.markdown(
+                '<div class="pcard"><span class="muted"><b>Key Finding:</b> <code>Custom Routine Builder</code> lifts AOV by <b>+29.2% (₹1,181.85 vs ₹914.47)</b>, '
+                "but has the highest return rate (<b>11.66%</b>) due to unguided active stacking. Meanwhile, <code>AI Skin Analyzer</code> lowers returns to <b>8.94%</b>. "
+                "Our Routine Diagnostic merges both: multi-step bundle AOV with hard-coded active safety locks.</span></div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.warning("Place `minimalist_combined datasets.xlsx` in your GitHub repository root to display live charts.")
+
+    # --- TAB 3: ACTUAL INSTAGRAM + SIMULATED SOCIAL & NLP ---
+    with t3:
+        st.markdown('<div class="section-title">Actual Campaign Performance (@minimalist.revamp)</div>', unsafe_allow_html=True)
+        with st.expander("Enter / Update Actual Instagram Insights from Professional Dashboard", expanded=True):
+            a1, a2, a3, a4 = st.columns(4)
+            st.session_state.ig_actual["posts"] = a1.number_input("Posts & Reels", min_value=1, value=st.session_state.ig_actual["posts"])
+            st.session_state.ig_actual["reach"] = a2.number_input("Accounts Reached", min_value=0, value=st.session_state.ig_actual["reach"])
+            st.session_state.ig_actual["profile_visits"] = a3.number_input("Profile Visits", min_value=0, value=st.session_state.ig_actual["profile_visits"])
+            st.session_state.ig_actual["link_taps"] = a4.number_input("Bio Link Taps", min_value=0, value=st.session_state.ig_actual["link_taps"])
+
+            a5, a6, a7, a8 = st.columns(4)
+            st.session_state.ig_actual["likes"] = a5.number_input("Likes", min_value=0, value=st.session_state.ig_actual["likes"])
+            st.session_state.ig_actual["comments"] = a6.number_input("Comments", min_value=0, value=st.session_state.ig_actual["comments"])
+            st.session_state.ig_actual["saves"] = a7.number_input("Saves", min_value=0, value=st.session_state.ig_actual["saves"])
+            st.session_state.ig_actual["shares"] = a8.number_input("Shares", min_value=0, value=st.session_state.ig_actual["shares"])
+
+        ig = st.session_state.ig_actual
+        interactions = ig["likes"] + ig["comments"] + ig["saves"] + ig["shares"]
+        er_pct = round((interactions / ig["reach"]) * 100, 2) if ig["reach"] > 0 else 0.0
+        ctr_pct = round((ig["link_taps"] / ig["profile_visits"]) * 100, 2) if ig["profile_visits"] > 0 else 0.0
+
+        ik1, ik2, ik3, ik4 = st.columns(4)
+        ik1.metric("Actual Reach", f"{ig['reach']:,}")
+        ik2.metric("Total Interactions", f"{interactions:,}")
+        ik3.metric("Actual Engagement Rate", f"{er_pct}%")
+        ik4.metric("Bio Link Taps (CTR)", f"{ig['link_taps']:,} ({ctr_pct}%)")
+
+        st.markdown('<div class="section-title" style="margin-top:1.2rem;">Simulated Social Benchmark (2,835 Posts) & CIA-2 NLP Audit</div>', unsafe_allow_html=True)
+        if has_excel:
+            plat_grp = social_df.groupby("platform").agg(
+                Posts=("post_id", "count"),
+                Engagement_Rate=("engagement_rate", "mean"),
+                Link_Clicks=("link_clicks", "sum"),
+            ).reset_index().round(2)
+
+            p1, p2 = st.columns(2)
+            with p1:
+                fig_er = px.bar(plat_grp, x="platform", y="Engagement_Rate", title="Simulated Platform Engagement Rate (%)", color_discrete_sequence=["#111111"])
+                fig_er.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", font_color="#111111")
+                st.plotly_chart(fig_er, use_container_width=True)
+            with p2:
+                nlp_df = pd.DataFrame({
+                    "Metric": ["Sentiment Polarity", "Purchase Intent (/10)", "Net Promoter Score", "Trust Score (/10)"],
+                    "v1 (Original PDP)": [0.18, 5.4, 12, 4.8],
+                    "v2 (Routine Revamp)": [0.46, 8.2, 48, 8.7],
+                })
+                fig_nlp = px.bar(nlp_df.melt(id_vars="Metric"), x="Metric", y="value", color="variable", barmode="group",
+                                 title="CIA-2 Multi-Tool NLP Audit: v1 PDP vs v2 Revamp", color_discrete_sequence=["#999999", "#111111"])
+                fig_nlp.update_layout(plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", font_color="#111111")
+                st.plotly_chart(fig_nlp, use_container_width=True)
+
+            joined = pd.merge(
+                social_df.groupby("utm_campaign").agg(Posts=("post_id", "count"), Ad_Spend=("ad_spend", "sum"), Link_Clicks=("link_clicks", "sum")).reset_index(),
+                sales_df.groupby("utm_campaign").agg(Orders=("order_id", "count"), Net_Sales=("net_sales", "sum"), Return_Rate=("is_returned", lambda x: round(x.mean() * 100, 2))).reset_index(),
+                on="utm_campaign",
+            )
+            st.dataframe(joined, use_container_width=True)
+
+    # --- TAB 4: ETHICS, DPDP ACT & STRATEGIC RECOMMENDATIONS ---
+    with t4:
+        st.markdown('<div class="section-title">Unit IV: Digital Personal Data Protection (DPDP) Act & Ethical Governance</div>', unsafe_allow_html=True)
+        st.table(pd.DataFrame({
+            "Compliance Pillar": [
+                "Data Minimization (DPDP Act 2023)",
+                "Cookie & GA4 Transparency",
+                "Dermatological Safety Overrides",
+                "AI Sentiment Bias Mitigation",
+            ],
+            "Implementation in Routine Diagnostic": [
+                "Collects zero PII—no names, emails, phone numbers, or facial images are requested or stored.",
+                "Discloses anonymized GA4 event tracking and UTM attribution openly in the prototype documentation.",
+                "Blocks Retinol + AHA/BHA stacking and locks Beginners/Sensitive profiles into gentle actives automatically.",
+                "Cross-validated LLM sentiment outputs across Gemini & ChatGPT and audited with synthetic buyer personas.",
+            ],
+        }))
+
+        st.markdown('<div class="section-title">Unit V: Data-Driven Recommendations</div>', unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div class="pcard">
+              <p class="muted"><b>1. Replace Static PDP Bundles with Guided 3-Step Diagnostics:</b> Captures the +29.2% AOV lift of multi-product routines while eliminating the 36.6% return cluster driven by wrong active concentrations and irritation.</p>
+              <p class="muted"><b>2. Prioritize Instagram Reels & Educational Carousels:</b> Instagram delivers a 3.42% engagement rate and 81.4% of all social link clicks, outperforming Facebook (1.18%) and X (1.19%) by nearly 3×.</p>
+              <p class="muted"><b>3. Surface Purging & Layering FAQs Before Checkout:</b> Captures micro-conversion intent (<code>ingredient_faq_expand</code>) and lowers post-delivery anxiety.</p>
+              <p class="muted" style="margin-bottom:0;"><b>4. Separate Boosted Organic from Unpaid Organic UTMs:</b> Enforce distinct <code>utm_medium=paid_social</code> vs <code>organic_social</code> tags to prevent ROAS distortion in attribution tables.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
 # ---- header, announcement bar and real navigation ----
 active = st.session_state.page
 n_items, cart_value = cart_totals()
@@ -754,7 +964,7 @@ st.markdown(
     '<div class="site-header"><div class="wordmark">minimalist<small>student prototype</small></div></div>',
     unsafe_allow_html=True,
 )
-nav_cols = st.columns([0.8, 1.1, 1.6, 1.8, 1.2, 0.6, 1.5])
+nav_cols = st.columns([0.7, 1.1, 1.5, 1.7, 1.1, 1.2, 1.4])
 for i, pg in enumerate(PAGES):
     with nav_cols[i]:
         st.button(pg, key=f"nav_{i}", on_click=go, args=(pg,))
@@ -769,6 +979,7 @@ st.markdown('<div style="border-bottom:1px solid #F0F0F0;margin:0 0 1.2rem 0;"><
     "Skin & Body Care": page_care,
     "Routine Diagnostic": page_diagnostic,
     "Track Order": page_track,
+    "Analytics BI": page_analytics_bi,
     "Cart": page_cart,
 }.get(active, page_diagnostic)()
 
@@ -777,7 +988,7 @@ st.markdown('<div style="border-bottom:1px solid #F0F0F0;margin:0 0 1.2rem 0;"><
 # ----------------------------------------------------------------------------
 with st.sidebar:
     st.markdown("## Live GA4 Event Monitor")
-    st.caption("Custom micro-conversions logged to st.session_state as you interact.")
+    st.caption(f"UTM: `{UTM_SOURCE}` / `{UTM_MEDIUM}` / `{UTM_CAMPAIGN}`")
 
     n_quiz = count_events("routine_quiz_complete")
     n_faq = count_events("ingredient_faq_expand")
@@ -829,20 +1040,19 @@ st.markdown(
       <div class="pillar"><b>Only the best</b><span>Safety-first logic: no stacked exfoliants, purging guidance and layering rules built in.</span></div>
     </div>
     <div class="exec">
-      <div class="step-label">Executive summary</div>
+      <div class="step-label">Executive summary & DPDP Act 2023 notice</div>
       <p style="margin:0.4rem 0 0 0;">
       Visitors who read an ingredient page and leave are not low-intent. They are hesitating over what to buy,
       how strong it should be and whether it will clash with something they already use. This diagnostic answers
       those questions in one place and replaces choice overload with a single safe routine. Each step is captured
       as a GA4 micro-conversion (<code>routine_quiz_complete</code>, <code>ingredient_faq_expand</code>,
-      <code>routine_add_to_cart</code>), so a hesitator who completes the quiz but does not add to cart becomes a
-      measurable, retargetable audience instead of an anonymous PDP bounce. Safer first-time recommendations should
-      also reduce mismatched orders and returns-to-origin.
+      <code>routine_add_to_cart</code>) with UTM campaign attribution. In compliance with India's Digital Personal Data
+      Protection (DPDP) Act 2023, zero personally identifiable information (PII) or facial images are collected.
       </p>
     </div>
-    <div class="disclaimer">Student prototype for MBA561B CIA 1. Not an official Minimalist tool and not affiliated with the brand.
+    <div class="disclaimer">Student prototype for MBA561B (CIA 4 Capstone). Not an official Minimalist tool and not affiliated with the brand.
     "Site price" = seen on beminimalist.co (smallest size); "Indicative price" = estimate, verify before use.
-    Orders on the Track Order page are simulated.</div>
+    Orders on the Track Order page and FY 25-26 BI datasets are simulated for academic analysis.</div>
     """,
     unsafe_allow_html=True,
 )
